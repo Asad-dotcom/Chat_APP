@@ -1,0 +1,627 @@
+// Utility Functions
+function generateId() {
+    return Math.random().toString(36).substr(2, 9) + Date.now().toString(36);
+}
+
+function hashPassword(password) {
+    return btoa(password);
+}
+
+function unhashPassword(hashedPassword) {
+    return atob(hashedPassword);
+}
+
+// Storage Management
+function initializeStorage() {
+    if (!localStorage.getItem('chatAppUsers')) {
+        localStorage.setItem('chatAppUsers', JSON.stringify([]));
+    }
+    if (!localStorage.getItem('chatAppAuthUser')) {
+        localStorage.setItem('chatAppAuthUser', JSON.stringify(null));
+    }
+}
+
+function getUsers() {
+    return JSON.parse(localStorage.getItem('chatAppUsers')) || [];
+}
+
+function getAuthUser() {
+    return JSON.parse(localStorage.getItem('chatAppAuthUser')) || null;
+}
+
+function updateUsers(users) {
+    localStorage.setItem('chatAppUsers', JSON.stringify(users));
+}
+
+function updateAuthUser(user) {
+    localStorage.setItem('chatAppAuthUser', JSON.stringify(user));
+}
+
+// Auth Management
+initializeStorage();
+let currentUser = getAuthUser();
+let authusers = getUsers();
+let currentChatUser = null;
+let currentlyEditingMessageId = null;
+
+// Core Functions
+function checkAuth() {
+    const protectedRoutes = ['auth.html', 'dashboard.html', 'chat.html'];
+    const currentPage = window.location.pathname.split('/').pop();
+    
+    if (protectedRoutes.includes(currentPage)) {
+        if (!currentUser) {
+            window.location.href = 'login.html';
+            return false;
+        }
+    }
+    return true;
+}
+
+function displayAuthUser() {
+    if (currentUser) {
+        const userProfileDiv = document.getElementById("userProfile");
+        userProfileDiv.innerHTML = `
+            <div class="profile-header">
+                <h6>Welcome, ${currentUser.firstName} ${currentUser.lastName}!</h6>
+                <small>Email: ${currentUser.email}</small><br>
+                <small>Contact: ${currentUser.contact}</small>
+            </div>
+            <div class="d-flex gap-2 mt-2">
+                <button onclick="logout()" class="logout-btn">Logout</button>
+                <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addFriendsModal">
+                    <i class="fas fa-user-plus me-1"></i> Manage Contacts
+                </button>
+            </div>
+        `;
+    }
+}
+
+function displayContacts() {
+    const container = document.getElementById("dynamicUserCards");
+    container.innerHTML = "";
+
+    if (!currentUser) {
+        window.location.href = 'login.html';
+        return;
+    }
+    
+    const friends = currentUser.friends || [];
+    const friendUsers = authusers.filter(user => 
+        friends.includes(user.id) && 
+        user.id !== currentUser.id
+    );
+
+    if (friendUsers.length === 0) {
+        container.innerHTML = `
+            <div class="text-center text-white py-4">
+                <i class="fas fa-user-friends fa-3x mb-3"></i>
+                <p>No contacts yet</p>
+                <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addFriendsModal">
+                    Add Friends
+                </button>
+            </div>
+        `;
+        return;
+    }
+
+    friendUsers.forEach(user => {
+        const card = document.createElement("div");
+        card.className = "chat-card color3_bg bg-opacity-75 rounded p-2 mb-2 text-white";
+        card.onclick = () => openChat(user);
+
+        card.innerHTML = `
+            <div class="d-flex align-items-center gap-3">
+                <img src="images/No Profile Picture Facebook Icon.jpeg" 
+                     class="rounded-circle" alt="User" width="40" height="40">
+                <div>
+                    <div class="fw-semibold">${user.firstName} ${user.lastName}</div>
+                    <div class="text-white-50 small">Last seen: Recently</div>
+                </div>
+            </div>
+        `;
+        container.appendChild(card);
+    });
+}
+
+function showAllUsers() {
+    if (!currentUser) return;
+    
+    const container = document.getElementById('allUsersList');
+    const availableUsers = authusers.filter(user => 
+        user.id !== currentUser.id && 
+        !(currentUser.friends || []).includes(user.id)
+    );
+    const currentFriends = authusers.filter(user => 
+        (currentUser.friends || []).includes(user.id) && 
+        user.id !== currentUser.id
+    );
+    
+    let html = '';
+    
+    if (currentFriends.length > 0) {
+        html += `
+            <div class="mb-3">
+                <h6 class="text-muted mb-2">Your Contacts</h6>
+                ${currentFriends.map(user => `
+                    <div class="list-group-item d-flex justify-content-between align-items-center">
+                        <div>
+                            <strong>${user.firstName} ${user.lastName}</strong>
+                            <div class="text-muted small">${user.email}</div>
+                        </div>
+                        <button class="btn btn-sm btn-danger" onclick="removeFriend('${user.id}')">
+                            Remove
+                        </button>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    }
+    
+    if (availableUsers.length > 0) {
+        html += `
+            <div>
+                <h6 class="text-muted mb-2">Available Users</h6>
+                ${availableUsers.map(user => `
+                    <div class="list-group-item d-flex justify-content-between align-items-center">
+                        <div>
+                            <strong>${user.firstName} ${user.lastName}</strong>
+                            <div class="text-muted small">${user.email}</div>
+                        </div>
+                        <button class="btn btn-sm btn-primary" onclick="addFriend('${user.id}')">
+                            Add
+                        </button>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    }
+    
+    container.innerHTML = html || '<div class="alert alert-info">No users available</div>';
+}
+
+function addFriend(friendId) {
+    if (!currentUser) return;
+    
+    if (!currentUser.friends) currentUser.friends = [];
+    if (!currentUser.chatHistory) currentUser.chatHistory = [];
+    
+    if (!currentUser.friends.includes(friendId)) {
+        currentUser.friends.push(friendId);
+        
+        if (!currentUser.chatHistory.find(ch => ch.friendId === friendId)) {
+            currentUser.chatHistory.push({ friendId, messages: [] });
+        }
+        
+        const userIndex = authusers.findIndex(u => u.id === currentUser.id);
+        if (userIndex !== -1) {
+            authusers[userIndex] = currentUser;
+            updateUsers(authusers);
+            updateAuthUser(currentUser);
+        }
+        
+        showAllUsers();
+        displayContacts();
+    }
+}
+
+function removeFriend(friendId) {
+    if (!currentUser) return;
+    
+    if (currentUser.friends) {
+        currentUser.friends = currentUser.friends.filter(id => id !== friendId);
+        if (currentUser.chatHistory) {
+            currentUser.chatHistory = currentUser.chatHistory.filter(ch => ch.friendId !== friendId);
+        }
+        
+        const userIndex = authusers.findIndex(u => u.id === currentUser.id);
+        if (userIndex !== -1) {
+            authusers[userIndex] = currentUser;
+            updateUsers(authusers);
+            updateAuthUser(currentUser);
+        }
+        
+        if (currentChatUser && currentChatUser.id === friendId) {
+            currentChatUser = null;
+            document.getElementById('RightSec').classList.add('d-none');
+            document.getElementById('RightSec').classList.remove('d-flex');
+        }
+        
+        showAllUsers();
+        displayContacts();
+    }
+}
+
+function openChat(user) {
+    currentChatUser = user;
+    document.getElementById("chatUserName").textContent = `${user.firstName} ${user.lastName}`;
+    document.getElementById("userStatus").textContent = "Online";
+    loadChatMessages();
+    
+    if (window.innerWidth < 768) {
+        document.getElementById('LeftSec').classList.add('d-none');
+        document.getElementById('RightSec').classList.remove('d-none');
+        document.getElementById('RightSec').classList.add('d-flex');
+    }
+}
+
+function loadChatMessages() {
+    const chatContainer = document.getElementById("chatMessages");
+    chatContainer.innerHTML = "";
+    
+    if (!currentChatUser || !currentUser) return;
+    
+    const chatHistory = currentUser.chatHistory?.find(ch => ch.friendId === currentChatUser.id);
+    const messages = chatHistory?.messages || [];
+    
+    messages.forEach(msg => {
+        if (msg.isDeleted) return;
+        
+        const isCurrentUser = msg.senderId === currentUser.id;
+        const messageDiv = document.createElement("div");
+        messageDiv.className = `d-flex mb-3 ${isCurrentUser ? 'justify-content-end' : 'justify-content-start'}`;
+        
+        const profilePic = document.createElement("div");
+        profilePic.className = `d-flex align-items-end ${isCurrentUser ? 'ms-2 order-2' : 'me-2 order-1'}`;
+        profilePic.innerHTML = `
+            <img src="images/No Profile Picture Facebook Icon.jpeg" 
+                 class="rounded-circle" width="32" height="32" alt="User">
+        `;
+        
+        const messageContent = document.createElement("div");
+        messageContent.className = `d-flex flex-column ${isCurrentUser ? 'align-items-end order-1' : 'align-items-start order-2'}`;
+        messageContent.style.maxWidth = "75%";
+        
+        const messageBubble = document.createElement("div");
+        messageBubble.className = `p-3 rounded-4 position-relative ${isCurrentUser ? 'color3_bg text-white' : 'bg-light'}`;
+        
+        const messageAge = Date.now() - new Date(msg.timestamp).getTime();
+        const canEditOrDeleteForAll = messageAge <= 10000; // 10 seconds in milliseconds
+        
+        messageBubble.innerHTML = `
+            <div class="mb-1">${msg.text}</div>
+            <div class="d-flex justify-content-between align-items-center">
+                <div class="small ${isCurrentUser ? 'text-white-50' : 'text-muted'}">
+                    ${msg.time}${msg.edited ? ' (edited)' : ''}
+                </div>
+                ${isCurrentUser ? `
+                <div class="dropdown d-inline-block">
+                    <i class="fas fa-ellipsis-v cursor-pointer" data-bs-toggle="dropdown" aria-expanded="false"></i>
+                    <ul class="dropdown-menu">
+                        ${canEditOrDeleteForAll ? `
+                        <li><a class="dropdown-item" href="#" onclick="editMessagePrompt('${msg.id}')">Edit</a></li>
+                        <li><a class="dropdown-item" href="#" onclick="deleteMessage('${msg.id}', 'all')">Delete for everyone</a></li>
+                        ` : ''}
+                        <li><a class="dropdown-item" href="#" onclick="deleteMessage('${msg.id}', 'me')">Delete for me</a></li>
+                    </ul>
+                </div>
+                ` : ''}
+            </div>
+        `;
+        
+        messageContent.appendChild(messageBubble);
+        messageDiv.appendChild(profilePic);
+        messageDiv.appendChild(messageContent);
+        chatContainer.appendChild(messageDiv);
+    });
+    
+    chatContainer.scrollTop = chatContainer.scrollHeight;
+}
+
+function editMessagePrompt(messageId) {
+    const chatHistory = currentUser.chatHistory.find(ch => ch.friendId === currentChatUser.id);
+    const message = chatHistory.messages.find(m => m.id === messageId);
+    
+    if (!message) return;
+    
+    currentlyEditingMessageId = messageId;
+    
+    const input = document.getElementById("messageInput");
+    input.value = message.text;
+    input.focus();
+    
+    const sendButton = document.querySelector('#RightSec .input-group button');
+    sendButton.innerHTML = '<i class="fas fa-save"></i> Update';
+    sendButton.setAttribute('onclick', 'saveEditedMessage()');
+    sendButton.classList.remove('btn-primary');
+    sendButton.classList.add('btn-success');
+    
+    // Remove any existing keypress listeners to avoid duplicates
+    input.removeEventListener('keypress', handleEditKeyPress);
+    input.addEventListener('keypress', handleEditKeyPress);
+}
+
+function handleEditKeyPress(e) {
+    if (e.key === 'Enter') {
+        saveEditedMessage();
+    }
+}
+
+function resetMessageInput() {
+    const input = document.getElementById("messageInput");
+    input.value = '';
+    input.focus();
+    
+    const sendButton = document.querySelector('#RightSec .input-group button');
+    sendButton.innerHTML = '<i class="fas fa-paper-plane"></i> Send';
+    sendButton.setAttribute('onclick', 'sendMessage()');
+    sendButton.classList.remove('btn-success');
+    sendButton.classList.add('btn-primary');
+    
+    // Remove the edit keypress listener
+    input.removeEventListener('keypress', handleEditKeyPress);
+    
+    currentlyEditingMessageId = null;
+}
+
+function saveEditedMessage() {
+    if (!currentlyEditingMessageId) return;
+    
+    const input = document.getElementById("messageInput");
+    const newText = input.value.trim();
+    
+    if (newText) {
+        editMessage(currentlyEditingMessageId, newText);
+    }
+    
+    resetMessageInput();
+}
+
+function editMessage(messageId, newText) {
+    const userChatHistory = currentUser.chatHistory.find(ch => ch.friendId === currentChatUser.id);
+    const message = userChatHistory.messages.find(m => m.id === messageId);
+    
+    if (message && message.text !== newText) {
+        // Update the current message directly
+        message.text = newText;
+        message.edited = true;
+        message.timestamp = new Date().toISOString();
+        message.time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        
+        // Update the friend's chat history
+        const friend = authusers.find(u => u.id === currentChatUser.id);
+        if (friend) {
+            const friendChatHistory = friend.chatHistory.find(ch => ch.friendId === currentUser.id);
+            if (friendChatHistory) {
+                const friendMessage = friendChatHistory.messages.find(m => m.id === messageId);
+                if (friendMessage) {
+                    friendMessage.text = newText;
+                    friendMessage.edited = true;
+                    friendMessage.timestamp = new Date().toISOString();
+                    friendMessage.time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                }
+            }
+        }
+        
+        updateUsers(authusers);
+        updateAuthUser(currentUser);
+        loadChatMessages();
+    }
+}
+
+function sendMessage() {
+    if (currentlyEditingMessageId) {
+        saveEditedMessage();
+        return;
+    }
+    
+    const input = document.getElementById("messageInput");
+    const message = input.value.trim();
+    
+    if (!message || !currentChatUser || !currentUser) {
+        alert("Please select a contact and enter a message");
+        return;
+    }
+    
+    const now = new Date();
+    const newMessage = {
+        id: generateId(),
+        senderId: currentUser.id,
+        text: message,
+        time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: now.toISOString(),
+        isDeleted: false,
+        isDeletedForEveryone: false,
+        edited: false
+    };
+    
+    let userChatHistory = currentUser.chatHistory?.find(ch => ch.friendId === currentChatUser.id);
+    if (!userChatHistory) {
+        userChatHistory = { friendId: currentChatUser.id, messages: [] };
+        if (!currentUser.chatHistory) currentUser.chatHistory = [];
+        currentUser.chatHistory.push(userChatHistory);
+    }
+    userChatHistory.messages.push(newMessage);
+    
+    const friend = authusers.find(user => user.id === currentChatUser.id);
+    if (friend) {
+        let friendChatHistory = friend.chatHistory?.find(ch => ch.friendId === currentUser.id);
+        if (!friendChatHistory) {
+            friendChatHistory = { friendId: currentUser.id, messages: [] };
+            if (!friend.chatHistory) friend.chatHistory = [];
+            friend.chatHistory.push(friendChatHistory);
+        }
+        
+        friendChatHistory.messages.push({ ...newMessage });
+        
+        const friendIndex = authusers.findIndex(u => u.id === currentChatUser.id);
+        if (friendIndex !== -1) authusers[friendIndex] = friend;
+    }
+    
+    const userIndex = authusers.findIndex(u => u.id === currentUser.id);
+    if (userIndex !== -1) authusers[userIndex] = currentUser;
+    
+    updateUsers(authusers);
+    updateAuthUser(currentUser);
+    loadChatMessages();
+    resetMessageInput();
+}
+
+function deleteMessage(messageId, deleteType) {
+    if (!currentUser || !currentChatUser) return;
+    
+    const userChatHistory = currentUser.chatHistory.find(ch => ch.friendId === currentChatUser.id);
+    const message = userChatHistory?.messages.find(m => m.id === messageId);
+    
+    if (!message) return;
+    
+    if (deleteType === 'all') {
+        // Delete for everyone
+        message.isDeleted = true;
+        message.isDeletedForEveryone = true;
+        
+        const friend = authusers.find(u => u.id === currentChatUser.id);
+        if (friend) {
+            const friendChatHistory = friend.chatHistory.find(ch => ch.friendId === currentUser.id);
+            if (friendChatHistory) {
+                const friendMessage = friendChatHistory.messages.find(m => m.id === messageId);
+                if (friendMessage) {
+                    friendMessage.isDeleted = true;
+                    friendMessage.isDeletedForEveryone = true;
+                }
+            }
+        }
+    } else if (deleteType === 'me') {
+        // Delete only for me
+        message.isDeleted = true;
+    }
+    
+    updateUsers(authusers);
+    updateAuthUser(currentUser);
+    loadChatMessages();
+}
+
+function hideChat() {
+    document.getElementById('LeftSec').classList.remove('d-none');
+    document.getElementById('RightSec').classList.add('d-none');
+    document.getElementById('RightSec').classList.remove('d-flex');
+}
+
+function logout() {
+    updateAuthUser(null);
+    window.location.href = 'login.html';
+}
+
+// Auth Functions
+function data() {
+    let firstName = document.getElementById('U_name').value;
+    let lastName = document.getElementById('U_F_name').value;
+    let contact = document.getElementById('S-Contact').value;
+    let email = document.getElementById('S-email').value;
+    let password = document.getElementById('S_password').value;
+
+    if (!firstName || !contact || !lastName || !email || !password) {
+        alert("All fields are mandatory");
+        return false;
+    }
+    else if (contact.length !== 11 || isNaN(contact)) {
+        alert("Contact number should be 11 digits");
+        return false;
+    }
+    
+    if (authusers.some(u => u.email === email)) {
+        alert("Email is already taken. Use another one.");
+        return false;
+    }
+
+    const user = {
+        id: generateId(),
+        firstName,
+        lastName,
+        contact,
+        email,
+        password: hashPassword(password),
+        friends: [],
+        chatHistory: []
+    };
+
+    authusers.push(user);
+    updateUsers(authusers);
+    alert("Account created successfully!");
+    return true;
+}
+
+function onlogin() {
+    let email = document.getElementById("L_email").value;
+    let password = document.getElementById("L_password").value;
+
+    if (!email || !password) {
+        alert("Please fill all the fields");
+        return false;
+    }
+
+    const user = authusers.find(u => u.email === email);
+    
+    if (user && password === unhashPassword(user.password)) {
+        currentUser = user;
+        updateAuthUser(currentUser);
+        alert("Login successful!");
+        window.location.href = "auth.html";
+        return false;
+    }
+    alert("Invalid email or password");
+    return false;
+}
+
+function onReset() {
+    let email = document.getElementById("R-email").value;
+    let newPassword = document.getElementById("R-password").value;
+    let confirmPassword = document.getElementById("R_c_password").value;
+
+    if (!email || !newPassword || !confirmPassword) {
+        alert("All fields are mandatory");
+        return false;
+    }
+
+    if (newPassword !== confirmPassword) {
+        alert("Password and Confirm Password must match");
+        return false;
+    }
+
+    const userIndex = authusers.findIndex(u => u.email === email);
+    if (userIndex === -1) {
+        alert("Email not found. Please enter a registered email");
+        return false;
+    }
+
+    authusers[userIndex].password = hashPassword(newPassword);
+    updateUsers(authusers);
+    
+    if (currentUser && currentUser.email === email) {
+        currentUser.password = hashPassword(newPassword);
+        updateAuthUser(currentUser);
+    }
+    
+    alert("Password reset successfully!");
+    window.location.href = "login.html";
+    return false;
+}
+
+// Event Listeners
+document.addEventListener('DOMContentLoaded', function() {
+    checkAuth();
+    if (currentUser) {
+        currentUser = authusers.find(user => user.id === currentUser.id) || currentUser;
+        updateAuthUser(currentUser);
+        displayAuthUser();
+        displayContacts();
+        
+        if (window.innerWidth >= 768) {
+            document.getElementById('RightSec').classList.remove('d-none');
+            document.getElementById('RightSec').classList.add('d-flex');
+        }
+    }
+});
+
+window.addEventListener('resize', function() {
+    if (window.innerWidth >= 768) {
+        document.getElementById('LeftSec').classList.remove('d-none');
+        document.getElementById('RightSec').classList.remove('d-none');
+        document.getElementById('RightSec').classList.add('d-flex');
+    } else if (!document.getElementById('LeftSec').classList.contains('d-none')) {
+        document.getElementById('RightSec').classList.add('d-none');
+        document.getElementById('RightSec').classList.remove('d-flex');
+    }
+});
+
+document.getElementById('addFriendsModal').addEventListener('show.bs.modal', showAllUsers);
